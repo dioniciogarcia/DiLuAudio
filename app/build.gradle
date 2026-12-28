@@ -1,0 +1,21 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'com.dilu.audio'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig { applicationId 'com.dilu.audio'; minSdk 26; targetSdk 35; versionCode 3; versionName '0.3.0' }
+    signingConfigs { debug { storeFile rootProject.file(System.getenv('DILU_KEYSTORE') ?: 'dilu-test.keystore'); storePassword (System.getenv('DILU_STORE_PASSWORD') ?: 'android'); keyAlias (System.getenv('DILU_KEY_ALIAS') ?: 'dilu-test'); keyPassword (System.getenv('DILU_KEY_PASSWORD') ?: 'android') } }
+    flavorDimensions 'device'
+    productFlavors {
+        phone { dimension 'device'; applicationIdSuffix '.phone'; resValue 'string', 'app_name', 'DiLu Audio' }
+        tv { dimension 'device'; applicationIdSuffix '.tv'; resValue 'string', 'app_name', 'DiLu Audio TV' }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+dependencies {
+    implementation 'androidx.core:core:1.8.0'
+    implementation 'androidx.media3:media3-exoplayer:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.5.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.5.1'
+    implementation 'androidx.media3:media3-ui:1.5.1'
+}

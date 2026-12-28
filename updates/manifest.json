@@ -1,0 +1,14 @@
+{
+  "versionCode": 3,
+  "versionName": "0.3.0",
+  "phone": {
+    "url": "https://raw.githubusercontent.com/dioniciogarcia/DiLuAudio/main/updates/v0.3.0/DiLu-Audio-Phone-v0.3.0.apk",
+    "size": 5165294,
+    "sha256": "21b4c76b32bfd78a5c4098ebdc0d87487e58ff9d80a38fb460a76aaae8a053c8"
+  },
+  "tv": {
+    "url": "https://raw.githubusercontent.com/dioniciogarcia/DiLuAudio/main/updates/v0.3.0/DiLu-Audio-TV-v0.3.0.apk",
+    "size": 5165002,
+    "sha256": "ace957fa337aebc255185d1ee472d0ef70eb5637bf78112494ee666e64a6992b"
+  }
+}
