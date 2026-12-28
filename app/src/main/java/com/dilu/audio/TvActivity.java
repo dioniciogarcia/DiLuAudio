@@ -21,18 +21,20 @@ import java.nio.charset.StandardCharsets;
 
 @OptIn(markerClass=UnstableApi.class)
 public class TvActivity extends Activity {
-    ExoPlayer p; Handler h=new Handler(Looper.getMainLooper()); TextView overlay; Button updateButton; ServerSocket server;
+    ExoPlayer p; Handler h=new Handler(Looper.getMainLooper()); ServerSocket server;
     volatile boolean closed; String pin=String.format(Locale.US,"%06d",new SecureRandom().nextInt(1000000)); long lastContact, generation; boolean active;
     Runnable scheduled; NsdManager nsd; NsdManager.RegistrationListener registration;
+    static final int VIDEO=0, PAIRING=1, PREPARING=2, NOTICE=3;
+    View[] screens; int showing=-1; View updateButton; TextView address, movie, loaded, noticeTitle, noticeText; Ui.ProgressLine progress; boolean started; long stalledAt, goal=Core.START_MS;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(5894);
         p=Core.player(this,false);
         FrameLayout f=new FrameLayout(this); f.setBackgroundColor(Color.BLACK);
         PlayerView v=new PlayerView(this);v.setPlayer(p);v.setUseController(false);f.addView(v,new FrameLayout.LayoutParams(-1,-1));
-        overlay=new TextView(this);overlay.setTextSize(22);overlay.setGravity(Gravity.CENTER);overlay.setTextColor(0xffd9f0e6);
-        overlay.setBackgroundColor(0xee111a1c);f.addView(overlay,new FrameLayout.LayoutParams(-1,-1));
-        updateButton=new Button(this);updateButton.setText("Check for updates");updateButton.setAllCaps(false);updateButton.setFocusable(true);updateButton.setOnClickListener(vw->Updater.check(this));FrameLayout.LayoutParams buttonParams=new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.CENTER_HORIZONTAL);buttonParams.bottomMargin=(int)(24*getResources().getDisplayMetrics().density);f.addView(updateButton,buttonParams);setContentView(f);waiting();updateButton.requestFocus();
+        screens=new View[]{null,pairingScreen(),preparingScreen(),noticeScreen()};
+        for(int i=1;i<screens.length;i++){screens[i].setVisibility(View.GONE);f.addView(screens[i],new FrameLayout.LayoutParams(-1,-1));}
+        setContentView(f);waiting();
         new Thread(this::serve,"DiLu receiver").start();
         try {nsd=(NsdManager)getSystemService(NSD_SERVICE);NsdServiceInfo info=new NsdServiceInfo();info.setServiceName("DiLu Audio TV");info.setServiceType("_dilu._tcp.");info.setPort(Core.PORT);
           registration=new NsdManager.RegistrationListener(){public void onServiceRegistered(NsdServiceInfo x){}public void onRegistrationFailed(NsdServiceInfo x,int e){}public void onServiceUnregistered(NsdServiceInfo x){}public void onUnregistrationFailed(NsdServiceInfo x,int e){}};
@@ -41,14 +43,56 @@ public class TvActivity extends Activity {
         h.post(watch);
     }
     String ip(){try{for(NetworkInterface n:Collections.list(NetworkInterface.getNetworkInterfaces()))for(InetAddress a:Collections.list(n.getInetAddresses()))if(a instanceof Inet4Address&&!a.isLoopbackAddress()&&a.isSiteLocalAddress())return a.getHostAddress();}catch(Exception ignored){}return "Check network settings";}
-    void waiting(){updateButton.setVisibility(View.VISIBLE);updateButton.requestFocus();overlay.setVisibility(View.VISIBLE);overlay.setText("DiLu Audio TV\n\nReady to connect\n\nIP address   "+ip()+"\nPairing code   "+pin+"\n\nOpen DiLu Audio on your phone");}
+    /** Changes only when the state does, so the remote's focus never jumps. */
+    void show(int state){
+        if(showing==state)return;showing=state;
+        for(int i=1;i<screens.length;i++)screens[i].setVisibility(i==state?View.VISIBLE:View.GONE);
+        if(state==PAIRING)updateButton.requestFocus();
+    }
+    void waiting(){address.setText(ip());show(PAIRING);}
+    void notice(String title,String text){Ui.setText(noticeTitle,title);Ui.setText(noticeText,text);show(NOTICE);}
+    void preparing(){
+        long ready=Core.buffer(p);Ui.setText(loaded,ready/1000+(ready/1000==1?" second loaded":" seconds loaded"));
+        progress.set(p.getBufferedPercentage()==100?goal:ready,goal);show(PREPARING);
+    }
+    LinearLayout screen(){
+        LinearLayout l=Ui.col(this);l.setBackgroundColor(getColor(R.color.bg));l.setPadding(Ui.dp(this,54),Ui.dp(this,42),Ui.dp(this,54),Ui.dp(this,54));
+        LinearLayout brand=Ui.row(this);brand.addView(new LogoMarkView(this,getColor(R.color.accent),33));Ui.gap(brand,10);brand.addView(Ui.text(this,"DiLu Audio",20,26,800,R.color.ink));Ui.add(l,brand,0);return l;
+    }
+    View pairingScreen(){
+        LinearLayout l=screen();l.setBackground(null);l.setPadding(l.getPaddingLeft(),l.getPaddingTop(),l.getPaddingRight(),Ui.dp(this,36));
+        Ui.add(l,Ui.text(this,"Type this code on your phone",30,38,700,R.color.ink),48);
+        TextView code=Ui.text(this,pin.substring(0,3)+" "+pin.substring(3),114,128,800,R.color.accent);code.setSingleLine();code.setContentDescription("Pairing code "+pin.replaceAll("(.)","$1 ").trim());Ui.add(l,code,6);
+        Ui.add(l,Ui.text(this,"Open DiLu Audio on your phone and choose this TV.",18,27,500,R.color.muted),10);
+        LinearLayout help=Ui.row(this);help.addView(Ui.text(this,"Phone can\u2019t find it? Use the address ",18,27,500,R.color.muted));address=Ui.text(this,"",18,27,700,R.color.ink);help.addView(address);Ui.add(l,help,0);
+        Ui.spring(l,8);
+        LinearLayout foot=Ui.row(this);foot.setClipChildren(false);l.setClipChildren(false);l.setClipToPadding(false);updateButton=Ui.tvButton(this,"Check for updates",R.drawable.ic_update,()->Updater.check(this));LinearLayout.LayoutParams bp=Ui.size(-2,-2);bp.setMarginStart(-Ui.dp(this,6));foot.addView(updateButton,bp);Ui.gap(foot,12);
+        foot.addView(Ui.text(this,"Version "+PhoneActivity.version(this),15,20,400,R.color.muted));Ui.add(l,foot,0);
+        FrameLayout f=new FrameLayout(this);f.setBackgroundColor(getColor(R.color.bg));
+        FrameLayout.LayoutParams mp=new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.TOP);mp.topMargin=Ui.dp(this,126);mp.setMarginEnd(Ui.dp(this,54));f.addView(new LogoMarkView(this,getColor(R.color.accent_soft),255),mp);
+        f.addView(l,new FrameLayout.LayoutParams(-1,-1));return f;
+    }
+    View preparingScreen(){
+        LinearLayout l=screen();Ui.spring(l,0);Ui.add(l,Ui.text(this,"Getting ready",21,27,600,R.color.accent),0);
+        movie=Ui.text(this,"",69,80,800,R.color.ink);movie.setMaxLines(2);movie.setEllipsize(android.text.TextUtils.TruncateAt.END);Ui.add(l,movie,4);
+        progress=Ui.line(this);Ui.add(l,progress,26);
+        LinearLayout foot=Ui.row(this);foot.addView(Ui.text(this,"Picture and sound will start together",18,24,500,R.color.muted),Ui.weight());loaded=Ui.text(this,"",18,24,500,R.color.muted);foot.addView(loaded);Ui.add(l,foot,14);return l;
+    }
+    View noticeScreen(){
+        LinearLayout l=screen();Ui.spring(l,0);noticeTitle=Ui.text(this,"",54,63,800,R.color.ink);Ui.add(l,noticeTitle,0);
+        noticeText=Ui.text(this,"",21,30,500,R.color.muted);noticeText.setMaxWidth(Ui.dp(this,645));LinearLayout.LayoutParams tp=Ui.size(-2,-2);tp.topMargin=Ui.dp(this,10);l.addView(noticeText,tp);return l;
+    }
     Runnable watch=new Runnable(){public void run(){
         if(closed)return;
-        if(active&&Core.now()-lastContact>3500){cancel();p.pause();p.setPlaybackSpeed(1f);overlay.setVisibility(View.VISIBLE);overlay.setText("Connection interrupted\nWaiting for your phone…");}
+        if(active&&Core.now()-lastContact>3500){cancel();p.pause();p.setPlaybackSpeed(1f);notice("Waiting for your phone","The connection dropped, so the picture is paused. Check that your phone is on the same Wi-Fi and DiLu Audio is still open.");}
         if(active&&Core.now()-lastContact<=3500){
-            if(p.getPlayerError()!=null){overlay.setVisibility(View.VISIBLE);overlay.setText("Video playback error\n"+p.getPlayerError().getErrorCodeName());}
-            else if(p.isPlaying()||p.getPlaybackState()==Player.STATE_READY){overlay.setVisibility(View.GONE);}
-            else if(p.getPlaybackState()==Player.STATE_BUFFERING){overlay.setVisibility(View.VISIBLE);overlay.setText("Preparing video\n"+Core.buffer(p)/1000+" seconds buffered");}
+            if(p.isPlaying())started=true;
+            boolean buffering=p.getPlaybackState()==Player.STATE_BUFFERING;
+            if(!buffering)stalledAt=0;else if(stalledAt==0)stalledAt=Core.now();
+            if(p.getPlayerError()!=null)notice("This video can\u2019t play",p.getPlayerError().getErrorCodeName());
+            else if(!started)preparing();
+            else if(buffering&&Core.now()-stalledAt>1000)preparing();
+            else if(!buffering||showing==NOTICE)show(VIDEO);
         }
         h.postDelayed(this,250);
     }};
@@ -61,8 +105,9 @@ public class TvActivity extends Activity {
           case "load":
             if(!Core.valid(req.optString("url"))&&!Core.CALIBRATION.equals(req.optString("url")))return Core.j("ok",false,"error","Invalid URL");
             if(!Core.safeSubtitle(req.optString("url"),req.optString("subtitle"),req.optJSONObject("headers")))return Core.j("ok",false,"error","External subtitle must be a valid SRT/VTT URL; authenticated streams require matching origin");
-            cancel();active=true;updateButton.setVisibility(View.GONE);generation=req.optLong("session");overlay.setVisibility(View.VISIBLE);overlay.setText("Preparing video…");
-            Core.choose(p,C.TRACK_TYPE_TEXT,-2,0);Core.load(p,this,req.optString("url"),req.optString("title"),req.optJSONObject("headers"),req.optLong("pos"),req.optString("subtitle"));break;
+            cancel();active=true;generation=req.optLong("session");
+            Core.choose(p,C.TRACK_TYPE_TEXT,-2,0);Core.load(p,this,req.optString("url"),req.optString("title"),req.optJSONObject("headers"),req.optLong("pos"),req.optString("subtitle"));
+            boolean test=Core.CALIBRATION.equals(req.optString("url"));goal=test?5000:Core.START_MS;started=false;stalledAt=0;movie.setText(test?"Flash and sound test":req.optString("title"));preparing();break;
           case "subtitle": if(!Core.choose(p,C.TRACK_TYPE_TEXT,req.optInt("group",-1),req.optInt("track",0)))return Core.j("ok",false,"error","Subtitle track unavailable");break;
           case "status": break;
           case "stop": cancel();p.stop();p.clearMediaItems();active=false;waiting();break;
@@ -83,7 +128,7 @@ public class TvActivity extends Activity {
             BufferedReader r=new BufferedReader(new InputStreamReader(s.getInputStream(),StandardCharsets.UTF_8));String line=r.readLine();if(line==null||line.length()>65000)continue;
             JSONObject req=new JSONObject(line);FutureTask<JSONObject> task=new FutureTask<>(()->command(req));h.post(task);
             JSONObject out=task.get(1500,TimeUnit.MILLISECONDS);BufferedWriter w=new BufferedWriter(new OutputStreamWriter(s.getOutputStream(),StandardCharsets.UTF_8));w.write(out.toString());w.newLine();w.flush();
-        }catch(Exception ignored){}}}catch(Exception e){if(!closed)h.post(()->overlay.setText("Receiver unavailable. Restart DiLu Audio TV."));}
+        }catch(Exception ignored){}}}catch(Exception e){if(!closed)h.post(()->notice("DiLu Audio needs a restart","Close the app on this TV and open it again."));}
     }
     @Override protected void onDestroy(){closed=true;cancel();h.removeCallbacksAndMessages(null);try{if(server!=null)server.close();}catch(Exception ignored){}try{if(registration!=null)nsd.unregisterService(registration);}catch(Exception ignored){}p.release();super.onDestroy();}
 }
