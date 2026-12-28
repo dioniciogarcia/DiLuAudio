@@ -1,0 +1,14 @@
+<resources>
+    <color name="bg">#FFFFFF</color>
+    <color name="surface">#F1F4F9</color>
+    <color name="button">#E1F0ED</color>
+    <color name="ink">#0F172A</color>
+    <color name="muted">#5B6779</color>
+    <color name="line">#E1E6EF</color>
+    <color name="accent">#0F6B60</color>
+    <color name="primary">#0F6B60</color>
+    <color name="on_primary">#FFFFFF</color>
+    <color name="accent_soft">#D3EBE6</color>
+    <color name="track">#D3DAE5</color>
+    <color name="stop">#D12C2C</color>
+</resources>
