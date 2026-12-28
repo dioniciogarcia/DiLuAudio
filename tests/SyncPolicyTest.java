@@ -33,6 +33,18 @@ public class SyncPolicyTest {
     check(SyncPolicy.gate(15000,12000,6000,9000)==8500,"fast startup plateau fallback");
     check(SyncPolicy.gate(15000,10000,1000,9000)==15000,"healthy startup retains target");
     check(SyncPolicy.gate(1000,20000,10000,1000)==1000,"fast resume never raises gate");
+    SyncPolicy.Clock clock=new SyncPolicy.Clock();
+    check(clock.sample(1000,1020,5010),"clean clock sample");
+    clock.sample(1100,1122,5111);clock.sample(1200,1224,5212);
+    check(!clock.sample(1300,1800,5310),"reject congested sample");
+    check(clock.offset==4000,"low delay samples protect clock offset");
+    SyncPolicy.Drift drift=new SyncPolicy.Drift();
+    check(!drift.sample(700),"single spike never triggers seek");
+    check(!drift.sample(5),"spike clears consecutive counter");
+    drift.reset();check(!drift.sample(600),"first sustained sample");
+    check(!drift.sample(600),"second sustained sample");
+    check(drift.sample(600),"third sustained sample realigns");
+    drift.reset();check(!drift.sample(15)&&drift.filtered==15,"reset after pause");
     System.out.println(tests+" sync policy checks passed.");
   }
 }

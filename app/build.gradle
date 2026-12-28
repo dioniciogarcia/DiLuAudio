@@ -3,7 +3,7 @@ android {
     namespace 'com.dilu.audio'
     compileSdk 35
     buildToolsVersion '35.0.0'
-    defaultConfig { applicationId 'com.dilu.audio'; minSdk 26; targetSdk 35; versionCode 3; versionName '0.3.0' }
+    defaultConfig { applicationId 'com.dilu.audio'; minSdk 26; targetSdk 35; versionCode 4; versionName '0.4.0' }
     signingConfigs { debug { storeFile rootProject.file(System.getenv('DILU_KEYSTORE') ?: 'dilu-test.keystore'); storePassword (System.getenv('DILU_STORE_PASSWORD') ?: 'android'); keyAlias (System.getenv('DILU_KEY_ALIAS') ?: 'dilu-test'); keyPassword (System.getenv('DILU_KEY_PASSWORD') ?: 'android') } }
     flavorDimensions 'device'
     productFlavors {

@@ -22,13 +22,14 @@ import java.nio.charset.StandardCharsets;
 @OptIn(markerClass=UnstableApi.class)
 public class TvActivity extends Activity {
     ExoPlayer p; Handler h=new Handler(Looper.getMainLooper()); ServerSocket server;
-    volatile boolean closed; String pin=String.format(Locale.US,"%06d",new SecureRandom().nextInt(1000000)); long lastContact, generation; boolean active;
+    volatile boolean closed; String pin=String.format(Locale.US,"%06d",new SecureRandom().nextInt(1000000)); String receiverId, pairedToken; long lastContact, generation; boolean active;
     Runnable scheduled; NsdManager nsd; NsdManager.RegistrationListener registration;
     static final int VIDEO=0, PAIRING=1, PREPARING=2, NOTICE=3;
     View[] screens; int showing=-1; View updateButton; TextView address, movie, loaded, noticeTitle, noticeText; Ui.ProgressLine progress; boolean started; long stalledAt, goal=Core.START_MS;
     @Override public void onCreate(Bundle b){
         super.onCreate(b);getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getWindow().getDecorView().setSystemUiVisibility(5894);
+        receiverId=ReceiverPair.id(this);pairedToken=ReceiverPair.prefs(this).getString("pairedToken","");
         p=Core.player(this,false);
         FrameLayout f=new FrameLayout(this); f.setBackgroundColor(Color.BLACK);
         PlayerView v=new PlayerView(this);v.setPlayer(p);v.setUseController(false);f.addView(v,new FrameLayout.LayoutParams(-1,-1));
@@ -36,7 +37,7 @@ public class TvActivity extends Activity {
         for(int i=1;i<screens.length;i++){screens[i].setVisibility(View.GONE);f.addView(screens[i],new FrameLayout.LayoutParams(-1,-1));}
         setContentView(f);waiting();
         new Thread(this::serve,"DiLu receiver").start();
-        try {nsd=(NsdManager)getSystemService(NSD_SERVICE);NsdServiceInfo info=new NsdServiceInfo();info.setServiceName("DiLu Audio TV");info.setServiceType("_dilu._tcp.");info.setPort(Core.PORT);
+        try {nsd=(NsdManager)getSystemService(NSD_SERVICE);NsdServiceInfo info=new NsdServiceInfo();info.setServiceName("DiLu Audio TV");info.setServiceType("_dilu._tcp.");info.setPort(Core.PORT);info.setAttribute("id",receiverId);
           registration=new NsdManager.RegistrationListener(){public void onServiceRegistered(NsdServiceInfo x){}public void onRegistrationFailed(NsdServiceInfo x,int e){}public void onServiceUnregistered(NsdServiceInfo x){}public void onUnregistrationFailed(NsdServiceInfo x,int e){}};
           nsd.registerService(info,NsdManager.PROTOCOL_DNS_SD,registration);
         }catch(Exception ignored){}
@@ -99,8 +100,16 @@ public class TvActivity extends Activity {
     void cancel(){if(scheduled!=null)h.removeCallbacks(scheduled);scheduled=null;}
     JSONObject status(){return Core.j("ok",true,"clock",Core.now(),"pos",p.getCurrentPosition(),"buffer",Core.buffer(p),"ready",p.getPlaybackState()==Player.STATE_READY,"ended",p.getPlaybackState()==Player.STATE_ENDED,"playing",p.isPlaying(),"pending",scheduled!=null||p.getPlayWhenReady(),"video",Core.videoInfo(p.getVideoFormat()),"subtitles",Core.tracks(p,C.TRACK_TYPE_TEXT),"duration",p.getDuration(),"complete",p.getBufferedPercentage()==100,"error",p.getPlayerError()==null?"":p.getPlayerError().getErrorCodeName());}
     JSONObject command(JSONObject req){
-        if(!pin.equals(req.optString("pin")))return Core.j("ok",false,"error","Incorrect pairing code");
-        String op=req.optString("op");if(!"load".equals(op)&&!"status".equals(op)&&req.optLong("session")!=generation)return Core.j("ok",false,"error","Playback session changed");lastContact=Core.now();
+        String op=req.optString("op"),credential=req.optString("pin");
+        if("pair".equals(op)){
+            if(!ReceiverPair.equal(pin,credential))return Core.j("ok",false,"error","Incorrect pairing code");
+            pairedToken=ReceiverPair.token();ReceiverPair.prefs(this).edit().putString("pairedToken",pairedToken).apply();
+            return Core.j("ok",true,"receiverId",receiverId,"token",pairedToken);
+        }
+        // Keep PIN-based v0.3 compatibility while both devices update.
+        if(!ReceiverPair.equal(pairedToken,credential)&&!ReceiverPair.equal(pin,credential))return Core.j("ok",false,"error","Incorrect pairing code");
+        if("hello".equals(op))return Core.j("ok",true,"receiverId",receiverId);
+        if(!"load".equals(op)&&!"status".equals(op)&&req.optLong("session")!=generation)return Core.j("ok",false,"error","Playback session changed");lastContact=Core.now();
         switch(op){
           case "load":
             if(!Core.valid(req.optString("url"))&&!Core.CALIBRATION.equals(req.optString("url")))return Core.j("ok",false,"error","Invalid URL");

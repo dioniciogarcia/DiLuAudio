@@ -81,12 +81,12 @@ public class PhoneActivity extends Activity {
             page.setPadding(i.left,i.top,i.right,i.bottom);bottomInset=i.bottom;return w;});
         Object kept=getLastNonConfigurationInstance();
         if(kept instanceof State)state=(State)kept;
-        else{state=new State();adoptSession();readIntent(getIntent());}
+        else{state=new State();adoptSession();if(readIntent(getIntent())&&b==null)h.post(this::autoPlayImported);}
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED)requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},11);
         render();h.post(update);
     }
     @Override public Object onRetainNonConfigurationInstance(){return state;}
-    @Override public void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(readIntent(i)){closeSheet();home();}}
+    @Override public void onNewIntent(Intent i){super.onNewIntent(i);setIntent(i);if(readIntent(i)){closeSheet();home();autoPlayImported();}}
     @Override public void onBackPressed(){
         if(sheet!=null)closeSheet();
         else if(state.stack.size()>1)back();
@@ -123,7 +123,8 @@ public class PhoneActivity extends Activity {
     static boolean isTest(AudioService a){return a!=null&&Core.CALIBRATION.equals(a.url);}
     static AudioService movie(){AudioService a=session();return isTest(a)?null:a;}
     String address(){return prefs.getString("ip","");}
-    boolean paired(){return !address().isEmpty()&&prefs.getString("pin","").matches("[0-9]{6}");}
+    boolean paired(){return !address().isEmpty()&&ReceiverPair.valid(prefs.getString("receiverToken",""))&&!prefs.getString("receiverId","").isEmpty();}
+    void autoPlayImported(){if(paired()&&!launching&&(movie()==null||!movie().url.equals(state.link)))play(false);}
     int profile(){return Math.max(0,Math.min(PROFILES.length-1,prefs.getInt("profile",0)));}
     int offset(int i){return prefs.getInt("offset"+i,200);}
     static String ms(int n){return (n<0?"\u2212":"")+Math.abs(n)+" ms";}
@@ -134,13 +135,14 @@ public class PhoneActivity extends Activity {
     }
 
     void play(boolean test){
+        if(launching)return;
         if(!paired()){state.pending=test?TEST:PLAY;go(CONNECT);return;}
         String url=test?Core.CALIBRATION:state.link;
         if(!test&&!Core.valid(url))return;
         JSONObject hd=!test&&url.equals(state.importedUrl)?state.headers:new JSONObject();
         String sub=test?"":state.externalSubtitle,name=test?"Sync calibration":state.title;
         if(!Core.safeSubtitle(url,sub,hd)){Toast.makeText(this,"That subtitle link can\u2019t be used with this video",Toast.LENGTH_LONG).show();return;}
-        String ip=address(),pin=prefs.getString("pin","");int delay=offset(profile());
+        String ip=address(),pin=prefs.getString("receiverToken","");int delay=offset(profile());
         launching=true;startForegroundService(new Intent(this,AudioService.class));
         if(!test)go(READY);
         h.postDelayed(new Runnable(){int attempts=0;public void run(){
@@ -156,7 +158,7 @@ public class PhoneActivity extends Activity {
         AudioService a=session();
         if(a!=null&&a.lost&&a.message.contains("Incorrect pairing code")&&screen()!=CONNECT){
             // The TV makes a new code each time its app starts.
-            state.pending=isTest(a)?TEST:PLAY;a.stopSession();closeSheet();notice="Your TV has a new code. Type it to continue.";
+            state.pending=isTest(a)?TEST:PLAY;a.stopSession();closeSheet();prefs.edit().remove("receiverToken").remove("receiverId").apply();notice="Pair your TV again using the code on its screen.";
             if(screen()==READY||screen()==PLAYING)state.stack.pop();
             go(CONNECT);
         }else if(isTest(a)&&"Finished".equals(a.display()))a.stopSession();
@@ -236,7 +238,7 @@ public class PhoneActivity extends Activity {
             Ui.setText(detail,running?host(a.url):has?host(state.link):"Open a video in BruniO or Nuvio and choose DiLu Audio, or paste a link below.");
             Ui.show(openButton,running);Ui.show(playButton,!running&&has);
             link.setHint(has||running?"Paste another video link":"Paste a video link");
-            Ui.setText(tvDetail,paired()?"Shows the picture":"Not connected");
+            Ui.setText(tvDetail,paired()?"Saved receiver · connects automatically":"Not connected");
             Ui.setText(delayDetail,"Play the sound, "+ms(offset(profile()))+" delay");
         };
     }
@@ -498,7 +500,7 @@ public class PhoneActivity extends Activity {
         EditText code=field("",42,700);code.setId(View.generateViewId());codeTitle.setLabelFor(code.getId());code.setInputType(InputType.TYPE_CLASS_NUMBER);code.setFilters(new InputFilter[]{new InputFilter.LengthFilter(6)});code.setLetterSpacing(.3f);code.setGravity(Gravity.CENTER);code.setMinimumHeight(Ui.dp(this,84));code.setFontFeatureSettings("tnum");code.setImeOptions(EditorInfo.IME_ACTION_DONE);code.setSaveEnabled(false);
         android.graphics.drawable.GradientDrawable outline=Ui.card(this,22);outline.setStroke(Ui.dp(this,2),getColor(R.color.accent));code.setBackground(outline);Ui.add(l,code,12);
         error=Ui.text(this,notice,15,22,600,R.color.ink);error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);Ui.show(error,!notice.isEmpty());Ui.add(l,error,12);
-        Ui.add(l,Ui.text(this,"The code changes each time the TV app restarts.",14,20,400,R.color.muted),12);
+        Ui.add(l,Ui.text(this,"Pair once. DiLu Audio remembers this TV when you reopen it.",14,20,400,R.color.muted),12);
         Ui.spring(l,28);
         LinearLayout connect=Ui.button(this,"Connect",0,true,60,()->connect(search==TYPING?ip.getText().toString().trim():found,code.getText().toString()));Ui.add(l,connect,0);
         Changed changed=new Changed(){void changed(String s){hideError();refresh.run();}};code.addTextChangedListener(changed);ip.addTextChangedListener(changed);
@@ -513,6 +515,10 @@ public class PhoneActivity extends Activity {
             Ui.setText(Ui.label(connect),connecting?"Connecting\u2026":"Connect");
             Ui.enable(connect,!connecting&&code.length()==6&&(typing?ip.length()>0:search==FOUND));
         };
+        if(paired()){Ui.add(l,textButton("Forget saved TV",()->{
+            if(session()!=null){Toast.makeText(this,"Stop playback first",Toast.LENGTH_SHORT).show();return;}
+            prefs.edit().remove("receiverToken").remove("receiverId").remove("ip").apply();render();
+        }),8);}
         if(stale){found=address();search=FOUND;notice="";}else search();
     }
     TextView error;
@@ -524,13 +530,14 @@ public class PhoneActivity extends Activity {
         connecting=true;hideError();refresh.run();
         new Thread(()->{
             String problem="";
-            try{Core.request(host,pin,Core.j("op","status"));}
+            JSONObject response=null;
+            try{response=Core.request(host,pin,Core.j("op","pair"));if(!ReceiverPair.valid(response.optString("token"))||response.optString("receiverId").isEmpty())throw new java.io.IOException();}
             catch(Exception e){problem=String.valueOf(e.getMessage()).contains("Incorrect pairing code")?"That code doesn\u2019t match. Check the number on the TV.":"Couldn\u2019t reach the TV. Check that DiLu Audio is open on it.";}
-            String result=problem;
+            String result=problem;JSONObject pair=response;
             h.post(()->{
                 connecting=false;if(isDestroyed()||screen()!=CONNECT)return;
                 if(!result.isEmpty()){Ui.setText(error,result);Ui.show(error,true);refresh.run();return;}
-                prefs.edit().putString("ip",host).putString("pin",pin).apply();
+                prefs.edit().putString("ip",host).putString("receiverToken",pair.optString("token")).putString("receiverId",pair.optString("receiverId")).remove("pin").apply();
                 int next=state.pending;back();
                 if(next==PLAY)play(false);else if(next==TEST){if(screen()!=DELAY)go(DELAY);play(true);}
             });
@@ -584,6 +591,11 @@ public class PhoneActivity extends Activity {
             if(a!=null&&a.wanted)new AlertDialog.Builder(this).setTitle("Stop playback first").setMessage("Stop the current session before installing an update.").setPositiveButton("OK",null).show();
             else Updater.check(this);
         }),16);
+        Ui.add(card,Ui.button(this,"Share sync diagnostics",0,false,52,()->{
+            AudioService a=session();String report=a==null?"No active session":a.diagnostics();
+            Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,report);
+            startActivity(Intent.createChooser(share,"Share sync diagnostics"));
+        }),8);
         refresh=()->{
             AudioService a=session();Ui.show(playing,a!=null);if(a==null)return;
             Ui.setText(values[0],a.videoInfo);Ui.setText(values[1],Core.audioInfo(a.p.getAudioFormat()));
