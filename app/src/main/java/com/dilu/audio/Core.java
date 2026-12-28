@@ -89,7 +89,7 @@ final class Core {
         for(int g=0;g<groups.size();g++){Tracks.Group group=groups.get(g);if(group.getType()!=type)continue;
             for(int t=0;t<group.length;t++){Format f=group.getTrackFormat(t);String lang=language(f),label=f.label==null?"":f.label;
                 String name=type==C.TRACK_TYPE_AUDIO?audioInfo(f):((lang.isEmpty()?"Unknown language":lang)+(label.isEmpty()?"":" · "+label)+" · "+codec(f)+((f.selectionFlags&C.SELECTION_FLAG_FORCED)!=0?" · Forced":""));
-                arr.put(j("group",g,"track",t,"label",name,"selected",group.isTrackSelected(t),"supported",group.isTrackSupported(t)));
+                arr.put(j("group",g,"track",t,"label",name,"language",lang,"selected",group.isTrackSelected(t),"supported",group.isTrackSupported(t)));
             }
         }return arr;
     }

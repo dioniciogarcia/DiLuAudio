@@ -18,7 +18,7 @@ import java.util.*;
 public class AudioService extends Service {
     static AudioService instance;
     ExoPlayer p; Handler h=new Handler(Looper.getMainLooper()); ExecutorService net=Executors.newSingleThreadExecutor();
-    String host="",pin="",url="",title="",message="Ready",subtitle="",videoInfo="Waiting for video format…"; JSONArray subtitleTracks=new JSONArray(); int subtitleGroup=-2, subtitleTrack;boolean subtitlePending, pausePending, everPlayed, forceAlign; JSONObject headers=new JSONObject();
+    String host="",pin="",url="",title="",message="Ready",subtitle="",videoInfo="Waiting for video format…"; JSONArray subtitleTracks=new JSONArray(); int subtitleGroup=-2, subtitleTrack, audioGroup=-2, audioTrack; boolean lost;boolean subtitlePending, pausePending, everPlayed, forceAlign; JSONObject headers=new JSONObject();
     int offset=200; long session, epoch, remoteBuffer, drift, rtt, clockOffset, phaseAt, lastRemotePos, maxCommonBuffer, lastGrowth; boolean busy,wanted,loaded,aligning,starting,playing,closed; int target=Core.START_MS; Runnable localStart; float lastSpeed=1f;
     MediaSession media; long lastNotify;
     @Override public void onCreate(){super.onCreate();instance=this;p=Core.player(this,true);
@@ -35,18 +35,27 @@ public class AudioService extends Service {
         Intent open=new Intent(this,PhoneActivity.class);PendingIntent content=PendingIntent.getActivity(this,0,open,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent toggle=PendingIntent.getService(this,1,new Intent(this,AudioService.class).setAction(wanted?"pause":"play"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
         PendingIntent stop=PendingIntent.getService(this,2,new Intent(this,AudioService.class).setAction("stop"),PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_UPDATE_CURRENT);
-        return new Notification.Builder(this,"dilu").setSmallIcon(R.drawable.ic_dilu).setContentTitle(title.isEmpty()?"DiLu Audio":title).setContentText(message).setContentIntent(content).setOngoing(wanted).setStyle(new Notification.MediaStyle().setMediaSession(media.getSessionToken()).setShowActionsInCompactView(0,1)).addAction(new Notification.Action.Builder(null,wanted?"Pause":"Play",toggle).build()).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
+        return new Notification.Builder(this,"dilu").setSmallIcon(R.drawable.ic_dilu_mark).setColor(0xffa7dbd0).setContentTitle(title.isEmpty()?"DiLu Audio":title).setContentText(display()).setContentIntent(content).setOngoing(wanted).setStyle(new Notification.MediaStyle().setMediaSession(media.getSessionToken()).setShowActionsInCompactView(0,1)).addAction(new Notification.Action.Builder(null,wanted?"Pause":"Play",toggle).build()).addAction(new Notification.Action.Builder(null,"Stop",stop).build()).build();
     }
     interface Result{void done(JSONObject r,long start,long end);}
     void send(JSONObject req,Result cb){
         if(busy)return;try{req.put("session",session);}catch(Exception ignored){}busy=true;long e=epoch;String a=host,b=pin;
         net.execute(()->{JSONObject r=null;long start=Core.now();String err="";try{r=Core.request(a,b,req);}catch(Exception ex){err=ex.getMessage()==null?"Connection unavailable":ex.getMessage();}long end=Core.now();JSONObject out=r;String error=err;
-            h.post(()->{busy=false;if(closed||e!=epoch)return;if(out==null){cancelStart();p.pause();playing=false;aligning=false;message="TV connection: "+error;return;}cb.done(out,start,end);});});
+            h.post(()->{busy=false;if(closed||e!=epoch)return;lost=out==null;if(out==null){cancelStart();p.pause();playing=false;aligning=false;message="TV connection: "+error;return;}cb.done(out,start,end);});});
+    }
+    /** Short status for the screen and the notification. Display only; it never affects sync. */
+    String display(){
+        if(url.isEmpty())return "Stopped";
+        if(lost)return "TV not responding";
+        if(message.startsWith("Playback error"))return "Can\u2019t play this video";
+        if(!wanted)return message.equals("Finished")?"Finished":"Paused";
+        if(playing&&!starting)return Math.abs(drift)<=60?"In sync":"Adjusting";
+        return everPlayed?"Loading":"Getting ready";
     }
     void cancelStart(){if(localStart!=null)h.removeCallbacks(localStart);localStart=null;starting=false;}
     void invalidate(){epoch++;cancelStart();p.pause();playing=false;aligning=false;}
     void start(String host,String pin,String url,String title,JSONObject headers,int offset,String subtitle){
-        invalidate();this.host=host;this.pin=pin;this.url=url;this.title=title;this.headers=headers;this.offset=offset;this.subtitle=subtitle;subtitleTracks=new JSONArray();videoInfo="Waiting for video format…";subtitlePending=false;pausePending=false;everPlayed=false;forceAlign=false;Core.choose(p,C.TRACK_TYPE_AUDIO,-2,0);session=Core.now();wanted=true;loaded=false;phaseAt=Core.now();target=Core.CALIBRATION.equals(url)?5000:Core.START_MS;message="Connecting to TV…";p.stop();p.clearMediaItems();
+        invalidate();this.host=host;this.pin=pin;this.url=url;this.title=title;this.headers=headers;this.offset=offset;this.subtitle=subtitle;subtitleTracks=new JSONArray();subtitleGroup=-2;audioGroup=-2;lost=false;videoInfo="Waiting for video format…";subtitlePending=false;pausePending=false;everPlayed=false;forceAlign=false;Core.choose(p,C.TRACK_TYPE_AUDIO,-2,0);session=Core.now();wanted=true;loaded=false;phaseAt=Core.now();target=Core.CALIBRATION.equals(url)?5000:Core.START_MS;message="Connecting to TV…";p.stop();p.clearMediaItems();
     }
     void pause(){wanted=false;invalidate();pausePending=true;message="Paused";if(!busy&&loaded)send(Core.j("op","pause"),(r,s,e)->{pausePending=false;});}
     void resume(){if(url.isEmpty()||wanted)return;wanted=true;invalidate();target=everPlayed?Core.RESUME_MS:Core.START_MS;phaseAt=Core.now();message="Resuming…";}
@@ -54,7 +63,7 @@ public class AudioService extends Service {
     void setOffset(int value){if(offset==value)return;offset=value;resync();}
     void resync(){if(wanted){invalidate();forceAlign=true;target=Core.RESUME_MS;phaseAt=Core.now();}}
     void selectSubtitle(int group,int track){if(!loaded)return;subtitleGroup=group;subtitleTrack=track;subtitlePending=true;}
-    void selectAudio(int group,int track){if(!loaded)return;if(Core.choose(p,C.TRACK_TYPE_AUDIO,group,track)){invalidate();forceAlign=true;target=Core.RESUME_MS;phaseAt=Core.now();}}
+    void selectAudio(int group,int track){if(!loaded)return;if(Core.choose(p,C.TRACK_TYPE_AUDIO,group,track)){audioGroup=group;audioTrack=track;invalidate();forceAlign=true;target=Core.RESUME_MS;phaseAt=Core.now();}}
     void stopSession(){invalidate();wanted=false;String a=host,b=pin;boolean had=loaded;loaded=false;url="";title="";message="Stopped";p.stop();p.clearMediaItems();
         long oldSession=session;if(had)new Thread(()->{try{Core.request(a,b,Core.j("op","stop","session",oldSession));}catch(Exception ignored){}},"DiLu stop").start();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf();}
     boolean buffered(long time,long duration,long pos,boolean complete,long target){long remaining=duration>0?Math.max(0,duration-pos):Long.MAX_VALUE;return complete||time>=Math.min(target,Math.max(0,remaining-1000));}
